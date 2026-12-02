@@ -1,0 +1,59 @@
+name: EYM iOS (unsigned IPA)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Derle (imzasız)
+        run: |
+          set -euo pipefail
+          xcodebuild -project EYM.xcodeproj -scheme EYM \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath "$GITHUB_WORKSPACE/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: IPA paketle
+        run: |
+          set -euo pipefail
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/EYM.app Payload/EYM.app
+          ditto -c -k --keepParent Payload EYM.ipa
+          unzip -p EYM.ipa Payload/EYM.app/Info.plist > /dev/null
+          echo "IPA hazır: $(stat -f%z EYM.ipa) bayt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EYM-unsigned-ipa
+          path: EYM.ipa
+          retention-days: 90
+
+      # Stable public URL: https://github.com/xSSeraphina/eym-ios/releases/latest/download/EYM.ipa
+      - name: Release yayınla (herkese açık indirme linki)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" EYM/Info.plist)
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" EYM/Info.plist)
+          TAG="v${VERSION}-${BUILD}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" EYM.ipa --clobber
+          else
+            gh release create "$TAG" EYM.ipa \
+              --title "EYM iPhone ${VERSION} (${BUILD})" \
+              --notes "İmzasız IPA. SideStore/Sideloadly ile ücretsiz Apple ID'nle kur. UIBackgroundModes: audio — oyun öndeyken mikrofon sürer."
+          fi
+          gh release edit "$TAG" --latest
